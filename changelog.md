@@ -1,3 +1,22 @@
+### [2.2.8](https://github.com/tencentyun/cloudgame-js-sdk/releases/tag/v2.2.8)@2026.12.25
+
+**新增**
+
+- 新增 init.mountNodes，未使用的辅助节点可不写入 DOM
+- 新增 sendKeyboardEvent code 参数
+
+**修复**
+
+- 修复 reshapeWindow 旋转视角问题
+- 修复 destroy 不彻底问题
+- 修复 自定义数据通道状态不同步问题
+
+**变更**
+
+- 摄像头默认采集改为 480p（640x480），Answer 注入 start-bitrate，开摄像头后按实际分辨率封顶
+
+
+
 ### [2.2.2](https://github.com/tencentyun/cloudgame-js-sdk/releases/tag/v2.2.2)@2026.10.28
 
 **新增**

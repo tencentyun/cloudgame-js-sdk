@@ -52,7 +52,7 @@ export interface OnWebrtcStatusChangeResponse extends BaseResponse {}
  * code=-2 创建local offer 失败，需要重新init + createSession
  * code=-1 需要重连，通常出现在码率掉0，收不到推流，连接超时，ice 断开，可以尝试重连（如设置了 init reconnect 参数，SDK 会主动重连）
  * code=0	主动关闭
- * code=1	用户重复连接
+ * code=1	用户重复连接（kick_out）
  * code=2 用户心跳超时，webrtc服务端主动断开，这个消息有可能丢失 init + createSession
  * @ignore
  */
@@ -603,6 +603,14 @@ export type OnEventStreamingDisconnectResponse = {
   };
 };
 
+export type OnEventKickOutResponse = {
+  type: 'kick_out';
+  data: {
+    instance_id: string;
+    message: string;
+  };
+};
+
 export type OnEventServerSessionInfoResponse = {
   type: 'server_session_info';
   data: {
@@ -639,6 +647,7 @@ export type OnEventResponse =
   | OnEventCameraStatusResponse
   | OnEventTokenExpiredResponse
   | OnEventStreamingDisconnectResponse
+  | OnEventKickOutResponse
   | OnEventServerSessionInfoResponse;
 
 export type OnAndroidInstanceEventResponse =
@@ -720,6 +729,14 @@ export type OnAndroidInstanceGroupJoinEventResponse = {
      */
     code: number;
     message: string;
+    /**
+     * Echo of the request seq. Match with consecutive joinGroupControl calls.
+     */
+    seq?: number;
+    /**
+     * instanceIds of this join request
+     */
+    instanceIds?: string[];
   };
 };
 
@@ -731,6 +748,14 @@ export type OnAndroidInstanceSetSyncListEventResponse = {
      */
     code: number;
     message: string;
+    /**
+     * Echo of the request seq. Match with consecutive setSyncList / startSync / leaveGroupControl calls.
+     */
+    seq?: number;
+    /**
+     * instanceIds of this set_sync_list request (the list that was sent)
+     */
+    instanceIds?: string[];
   };
 };
 
@@ -877,6 +902,7 @@ type RawEventData = {
   down?: boolean;
   delta?: number;
   key?: number;
+  code?: string;
 };
 
 /**
@@ -897,17 +923,14 @@ export interface MicProfileConstraints extends MediaTrackConstraints {
  */
 export interface CameraProfileConstraints {
   /**
-   * 默认值 1280，传入 null 则采用系统默认选择值
+   * 默认值 640，传入 null 则采用系统默认选择值
    */
   width?: number | null;
   /**
-   * 默认值 720，传入 null 则采用系统默认选择值
+   * 默认值 480，传入 null 则采用系统默认选择值
    */
   height?: number | null;
   frameRate?: number;
-  /**
-   * @deprecated
-   */
   bitrate?: number;
   /**
    * input 的设备id，可以通过 getDevices 接口获取, 默认采用系统自选设备。
@@ -1014,6 +1037,55 @@ export interface InitConfig {
    */
   mount: string;
   /**
+   * 控制 SDK 内部辅助节点是否写入挂载点。未开启则不插入对应 DOM。
+   *
+   * video / WebRTC audio 始终会插入。
+   */
+  mountNodes?: {
+    /**
+     * Websocket 拉流音频节点 `.cloud-gaming-audio-stream-socket`
+     *
+     * WebRTC 默认 false；websocket 默认 true
+     */
+    websocketAudio?: boolean;
+    /**
+     * 前端自绘鼠标节点 `#cursor`
+     *
+     * cursorMode=1 / 移动端自绘鼠标需要开启
+     *
+     * @default true
+     */
+    cursor?: boolean;
+    /**
+     * 系统输入法使用的隐藏 input `.tcg-fake-input`
+     *
+     * 手游/云手机拉起系统键盘需要开启
+     *
+     * @default 与 mobileGame 相同
+     */
+    fakeInput?: boolean;
+    /**
+     * 加载中画面 `.progress-bar-container`
+     *
+     * @default 与 showLoading 相同
+     */
+    loading?: boolean;
+    /**
+     * 重连按钮 `.restart`
+     *
+     * @default true
+     */
+    restart?: boolean;
+    /**
+     * 数据面板 `.qcloud-stat`
+     *
+     * `debugSetting.showStats` 或 CTRL+~ 需要开启
+     *
+     * @default true
+     */
+    stats?: boolean;
+  };
+  /**
    * 串流设置
    *
    * @default 'webrtc'
@@ -1049,6 +1121,12 @@ export interface InitConfig {
      * @default false
      */
     pruneOffer?: boolean;
+    /**
+     * 是否在 Offer SDP 中启用 Opus 双声道。默认跟随浏览器（通常为单声道）。
+     *
+     * @default false
+     */
+    opusStereo?: boolean;
   };
   /**
    * Group Control 配置
@@ -1451,6 +1529,8 @@ export interface InitConfig {
   /**
    * 断开/被踢触发此回调，调用 start 接口成功后才会触发
    *
+   * HB 回包 `code=1` 会走到此回调，表示 kick_out（用户重复连接被踢）。
+   *
    * 当出现 -1 时候，如果设置了 init 参数 `reconnect: true`（默认值 true） 不用任何操作，SDK 会主动重连，未设置需要调用 TCGSDK.reconnect()
    *
    * 如果持续链接不上，可以看回调 onConnectFail 相关错误码，在里面完善相关逻辑
@@ -1464,7 +1544,7 @@ export interface InitConfig {
    * | -2      | 创建local offer 失败，需要重新init + createSession                       |
    * | -1      | 需要重连，通常出现在码率掉0，收不到推流，连接超时，ice 断开，SDK 会自动重连  |
    * | 0       | 主动关闭                                                         |
-   * | 1       | 用户重复连接(该消息不可靠)                                          |
+   * | 1       | 用户重复连接（kick_out，HB 回包 code=1）                                          |
    * | 2       | 用户心跳超时，webrtc服务端主动断开，这个消息有可能丢失 init + createSession   |
    * @param {string} response.msg - message
    *
@@ -1757,6 +1837,8 @@ export interface InitConfig {
    * | mic_status    | Object<{status: string;}> <table><tr><th>status</th><th>open / close</th></tr></table> |
    * | camera_status    | Object<{status: 'open_back' | 'open_front' | 'close'; width？: number; height: number;}> <table><tr><th>status</th><th> 'open_back' | 'open_front' | 'close' </th></tr><tr><td>width</td><td>number</td></tr><tr><td>height</td><td>number</td></tr></table> |
    * | token_expired    | Object<{instance_id: string; token: string;}> <table><tr><th>instance_id</th><th> string </th></tr><tr><td>token</td><td>string</td></tr></table> |
+   * | streaming_disconnect    | Object<{user_list: string[];}> <table><tr><th>user_list</th><th>string[] 掉线实例 ID</th></tr></table> |
+   * | kick_out    | Object<{instance_id: string; message: string;}> <table><tr><th>instance_id</th><th>string 被踢实例 ID</th></tr><tr><td>message</td><td>string</td></tr></table> |
    *
    *
    */
@@ -1812,6 +1894,8 @@ export interface InitConfig {
    * | notification_event    | Object<{package_name: string; title: string; text: string;}> |
    * | system_status    | Object<{ nav_visible: boolean; music_volume: number;}> |
    * | distribute_progress_event    | Object<{ state: 'SUCCESS' | 'UNSUPPORTED'(镜像不支持) | 'BUSY'(在分发其他应用) | 'FAIL'; package_name: string;}> |
+   * | join    | Object<{code: number; message: string; seq?: number; instanceIds?: string[]}> seq 与本次请求对应，instanceIds 为本次 join 的实例 |
+   * | set_sync_list    | Object<{code: number; message: string; seq?: number; instanceIds?: string[]}> seq 与本次请求对应，instanceIds 为本次下发的同步列表 |
    * | touch_event    | Object<{finger_id: number; event_type: number; x: number; y: number; width: number; height: number; timestamp: number;}> <table><tr><th>finger_id</th><th> - </th></tr><tr><th>event_type</th><th> 0 "touchstart", 1 "touchmove", 2 "touchend", 3 "touchcancel" </th></tr><tr><th>x</th><th> 云机 x </th></tr><tr><th>y</th><th> 云机 y </th></tr><tr><th>width</th><th> 云机 width </th></tr><tr><th>height</th><th> 云机 height </th></tr><tr><th>timestamp</th><th> - </th></tr></table>|
    *
    */
@@ -1871,11 +1955,25 @@ export class CloudGamingWebSDK {
    * 启动云渲染
    * @param {string} serverSession 调用云API接口 CreateSession 后返回的 ServerSession
    *
+   * 正常受理无返回值，连接结果走 `onConnectSuccess` / `onConnectFail`。
+   * 若当前实例已 `destroy`，同步返回 `{ code, msg }`，**不会**触发 `onConnectFail`。
+   *
+   * 与 `onInitSuccess` code=-2（peerConnection 未断开，需先 `destroy` 再 `init`）成对：
+   * `start` code=-8 表示已经 destroy，要再连需重新走完整生命周期。
+   *
+   * @returns {Object | void}
+   * | code | Description |
+   * | ---- | ----------- |
+   * | -8   | SDK 已销毁。收到该返回值说明当前实例已销毁；要再连：`init` → `getClientSession` → CreateSession → `start` |
+   *
    * @example
-   * TCGSDK.start(serverSession);
+   * const ret = TCGSDK.start(serverSession);
+   * if (ret?.code === -8) {
+   *   // 当前实例已销毁，需重新 init → getClientSession → CreateSession → start
+   * }
    *
    */
-  start(serverSession: string): void;
+  start(serverSession: string): { code: number; msg: string } | void;
   /**
    * 设置 accessToken
    *
@@ -2216,6 +2314,7 @@ export class CloudGamingWebSDK {
    * @param {number} param.key - 对应的 code 码
    * @param {boolean} param.down - 是否是按下状态
    * @param {number} param.location - 1 左键，2 右键
+   * @param {string} [param.code] - 对应 KeyboardEvent.code 物理键位码
    *
    * @example
    * // 按下时
@@ -2224,7 +2323,17 @@ export class CloudGamingWebSDK {
    * TCGSDK.sendKeyboardEvent({key: 32, down:  false});
    *
    */
-  sendKeyboardEvent({ key, down, location }: { key: number; down: boolean; location?: number }): void;
+  sendKeyboardEvent({
+    key,
+    down,
+    location,
+    code,
+  }: {
+    key: number;
+    down: boolean;
+    location?: number;
+    code?: string;
+  }): void;
   /**
    * 发送鼠标事件
    * @param {Object} param
@@ -2681,10 +2790,10 @@ export class CloudGamingWebSDK {
    *
    * CameraProfileConstraints 为 Object 具体如下
    *
-   * @param {number} [profile.width=1280] - 宽 默认值 1280
-   * @param {number} [profile.height=720] - 高 默认值 720
-   * @param {number} [profile.frameRate=30] - 帧率 默认值 30
-   * @param {number} [profile.bitrate=1500] - 码率 1500 kbps
+   * @param {number} [profile.width=640] - 宽 默认值 640
+   * @param {number} [profile.height=480] - 高 默认值 480
+   * @param {number} [profile.frameRate=15] - 帧率 默认值 15
+   * @param {number} [profile.bitrate=600] - 码率 600 kbps
    * @param {string} [profile.deviceId] - input 的设备id，可以通过 getDevices 接口获取, 默认采用系统自选设备。移动端可传入 'user' | 'environment', 来区前置/后置摄像头
    *
    * @returns {Promise<Object>} 结构如下

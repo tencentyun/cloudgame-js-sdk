@@ -52,7 +52,7 @@ export interface OnWebrtcStatusChangeResponse extends BaseResponse {}
  * code=-2 Create offer failed, need to init and createSession
  * code=-1 Need to reconnect, when fps is 0 for 10s, can not receive stream, connection timeout or ice disconnected. If you passed init param `reconnect: true`, SDK will reconnect automatically, or you can reconnect manually.
  * code=0	Server close
- * code=1	User repeated connection
+ * code=1	User repeated connection (kick_out)
  * code=2 The user's heartbeat times out, the webrtc server actively disconnects, and this message may be lost
  * @ignore
  */
@@ -588,6 +588,14 @@ export type OnEventMicStatusResponse = {
   };
 };
 
+export type OnEventKickOutResponse = {
+  type: 'kick_out';
+  data: {
+    instance_id: string;
+    message: string;
+  };
+};
+
 export type OnEventResponse =
   | OnEventAutoplayResponse
   | OnEventFirstFrameResponse
@@ -607,7 +615,8 @@ export type OnEventResponse =
   | OnEventIceConnectionStateChangeResponse
   | OnEventTokenNotFoundResponse
   | OnEventMicStatusResponse
-  | OnEventCameraStatusResponse;
+  | OnEventCameraStatusResponse
+  | OnEventKickOutResponse;
 
 export type OnAndroidInstanceEventResponse =
   | OnAndroidInstanceTransMessageResponse
@@ -688,6 +697,14 @@ export type OnAndroidInstanceGroupJoinEventResponse = {
      */
     code: number;
     message: string;
+    /**
+     * Echo of the request seq. Match with consecutive joinGroupControl calls.
+     */
+    seq?: number;
+    /**
+     * instanceIds of this join request
+     */
+    instanceIds?: string[];
   };
 };
 
@@ -699,6 +716,14 @@ export type OnAndroidInstanceSetSyncListEventResponse = {
      */
     code: number;
     message: string;
+    /**
+     * Echo of the request seq. Match with consecutive setSyncList / startSync / leaveGroupControl calls.
+     */
+    seq?: number;
+    /**
+     * instanceIds of this set_sync_list request (the list that was sent)
+     */
+    instanceIds?: string[];
   };
 };
 
@@ -845,6 +870,7 @@ type RawEventData = {
   down?: boolean;
   delta?: number;
   key?: number;
+  code?: string;
 };
 
 /**
@@ -865,11 +891,11 @@ export interface MicProfileConstraints extends MediaTrackConstraints {
  */
 export interface CameraProfileConstraints {
   /**
-   * default 1280, pass null to use the default value
+   * default 640, pass null to use the default value
    */
   width?: number | null;
   /**
-   * default 720, pass null to use the default value
+   * default 480, pass null to use the default value
    */
   height?: number | null;
   frameRate?: number;
@@ -982,6 +1008,55 @@ export interface InitConfig {
    */
   mount: string;
   /**
+   * Whether to insert SDK helper nodes into the mount point. Disabled nodes are omitted from the DOM.
+   *
+   * video / WebRTC audio are always inserted.
+   */
+  mountNodes?: {
+    /**
+     * Websocket streaming audio node `.cloud-gaming-audio-stream-socket`
+     *
+     * Defaults to false for WebRTC, true for websocket
+     */
+    websocketAudio?: boolean;
+    /**
+     * Front-end cursor overlay `#cursor`
+     *
+     * Required for cursorMode=1 and mobile overlay cursor
+     *
+     * @default true
+     */
+    cursor?: boolean;
+    /**
+     * Hidden input `.tcg-fake-input` for the system IME
+     *
+     * Required to open the system keyboard on mobile game / cloud phone
+     *
+     * @default same as mobileGame
+     */
+    fakeInput?: boolean;
+    /**
+     * Loading overlay `.progress-bar-container`
+     *
+     * @default same as showLoading
+     */
+    loading?: boolean;
+    /**
+     * Restart link `.restart`
+     *
+     * @default true
+     */
+    restart?: boolean;
+    /**
+     * Stats overlay `.qcloud-stat`
+     *
+     * Required for `debugSetting.showStats` or CTRL+~
+     *
+     * @default true
+     */
+    stats?: boolean;
+  };
+  /**
    * Streaming config
    *
    * @default 'webrtc'
@@ -1017,6 +1092,12 @@ export interface InitConfig {
      * @default false
      */
     pruneOffer?: boolean;
+    /**
+     * Whether to enable Opus stereo in the offer SDP. Defaults to the browser setting (usually mono).
+     *
+     * @default false
+     */
+    opusStereo?: boolean;
   };
   /**
    * Group Control config
@@ -1428,7 +1509,9 @@ export interface InitConfig {
    */
   onWebrtcStatusChange?: (response: OnWebrtcStatusChangeResponse) => void;
   /**
-   * User disconnect or disconnect from server, it will trigger after call `TCGSDK.start()`.
+   * User disconnect or kicked from server, it will trigger after call `TCGSDK.start()`.
+   *
+   * Heartbeat (HB) response `code=1` is delivered here as kick_out (user repeated connection).
    *
    * if sets init param `reconnect: true`, this callback will also be trigger, You can judge whether the page needs to be refreshed according to the corresponding code.
    *
@@ -1442,7 +1525,7 @@ export interface InitConfig {
    * | -2      | -2 Create offer failed, need to init and createSession                    |
    * | -1      | Need to reconnect, when fps is 0 for 10s, can not receive stream, connection timeout or ice disconnected. |
    * | 0       | Server close                                                         |
-   * | 1       | User repeated connection                                                      |
+   * | 1       | User repeated connection (kick_out, HB response code=1)                                                      |
    * | 2       | The user's heartbeat times out, the webrtc server actively disconnects, and this message may be lost   |
    * @param {string} response.msg - message
    */
@@ -1731,6 +1814,7 @@ export interface InitConfig {
    * | token_not_found    | Object<{instance_ids: string[];}> <table><tr><th>instance_ids</th><th>string[]</th></tr></table> |
    * | mic_status    | Object<{status: string;}> <table><tr><th>status</th><th>open / close</th></tr></table> |
    * | camera_status    | Object<{status: 'open_back' | 'open_front' | 'close'; width？: number; height: number;}> <table><tr><th>status</th><th> 'open_back' | 'open_front' | 'close' </th></tr><tr><td>width</td><td>number</td></tr><tr><td>height</td><td>number</td></tr></table> |
+   * | kick_out    | Object<{instance_id: string; message: string;}> <table><tr><th>instance_id</th><th>string kicked instance ID</th></tr><tr><td>message</td><td>string</td></tr></table> |
    *
    *
    */
@@ -1785,6 +1869,8 @@ export interface InitConfig {
    * | notification_event    | Object<{package_name: string; title: string; text: string;}> |
    * | system_status    | Object<{ nav_visible: boolean; music_volume: number;}> |
    * | distribute_progress_event    | Object<{ state: 'SUCCESS' | 'UNSUPPORTED' | 'BUSY' | 'FAIL'; package_name: string;}> |
+   * | join    | Object<{code: number; message: string; seq?: number; instanceIds?: string[]}> seq matches this request; instanceIds is the joined list |
+   * | set_sync_list    | Object<{code: number; message: string; seq?: number; instanceIds?: string[]}> seq matches this request; instanceIds is the sync list that was sent |
    * | touch_event    | Object<{finger_id: number; event_type: number; x: number; y: number; width: number; height: number; timestamp: number;}> <table><tr><th>finger_id</th><th> - </th></tr><tr><th>event_type</th><th> 0 "touchstart", 1 "touchmove", 2 "touchend", 3 "touchcancel" </th></tr><tr><th>x</th><th>  x </th></tr><tr><th>y</th><th>  y </th></tr><tr><th>width</th><th>  width </th></tr><tr><th>height</th><th>  height </th></tr><tr><th>timestamp</th><th> - </th></tr></table>|
    *
    */
@@ -1845,11 +1931,25 @@ export class CloudGamingWebSDK {
    * Starts cloud rendering.
    * @param {string} serverSession The `ServerSession` returned after the `CreateSession` API is called.
    *
+   * No return value if accepted; connection result goes to `onConnectSuccess` / `onConnectFail`.
+   * If the SDK is already destroyed, returns `{ code, msg }` synchronously and does **not** fire `onConnectFail`.
+   *
+   * Pair of `onInitSuccess` code=-2 (peerConnection still alive, call `destroy` before `init`):
+   * `start` code=-8 means already destroyed; reconnect with a full lifecycle.
+   *
+   * @returns {Object | void}
+   * | code | Description |
+   * | ---- | ----------- |
+   * | -8   | SDK already destroyed. Reconnect with `init` → `getClientSession` → CreateSession → `start` |
+   *
    * @example
-   * TCGSDK.start(serverSession);
+   * const ret = TCGSDK.start(serverSession);
+   * if (ret?.code === -8) {
+   *   // Instance already destroyed; call init → getClientSession → CreateSession → start
+   * }
    *
    */
-  start(serverSession: string): void;
+  start(serverSession: string): { code: number; msg: string } | void;
   /**
    * accessToken
    *
@@ -2180,6 +2280,8 @@ export class CloudGamingWebSDK {
    * @param {Object} param
    * @param {number} param.key - keycode.
    * @param {boolean} param.down - Whether the key is pressed.
+   * @param {number} [param.location] - 1 left, 2 right.
+   * @param {string} [param.code] - Physical key code (KeyboardEvent.code).
    *
    * @example
    * // keydown
@@ -2188,7 +2290,17 @@ export class CloudGamingWebSDK {
    * TCGSDK.sendKeyboardEvent({key: 32, down:  false});
    *
    */
-  sendKeyboardEvent({ key, down, location }: { key: number; down: boolean; location?: number }): void;
+  sendKeyboardEvent({
+    key,
+    down,
+    location,
+    code,
+  }: {
+    key: number;
+    down: boolean;
+    location?: number;
+    code?: string;
+  }): void;
   /**
    * Sends a mouse event.
    *
@@ -2623,10 +2735,10 @@ export class CloudGamingWebSDK {
    *
    * `CameraProfileConstraints` is an `Object`, which contains the following parameters:
    *
-   * @param {number} [profile.width=1280] - The width. Default value: `1280`.
-   * @param {number} [profile.height=720] - The height. Default value: `720`.
-   * @param {number} [profile.frameRate=30] - The frame rate. Default value: `30`.
-   * @param {number} [profile.bitrate=1500] - The bitrate in Kbps. Default value: `1500`.
+   * @param {number} [profile.width=640] - The width. Default value: `640`.
+   * @param {number} [profile.height=480] - The height. Default value: `480`.
+   * @param {number} [profile.frameRate=15] - The frame rate. Default value: `15`.
+   * @param {number} [profile.bitrate=600] - The bitrate in Kbps. Default value: `600`.
    * @param {string} [profile.deviceId] - The ID of the input device, which can be obtained through the `getDevices` API. The device selected by the system is used by default. Mobile can pass 'user' | 'environment', to use front/rear camera.
    *
    * @returns {Promise<Object>}
